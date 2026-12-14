@@ -2,7 +2,8 @@
 import {coverThumbnailUrl} from './data.mjs'
 
 // 歌曲行：已绑定 B 站来源时用 source，否则用 match 让宿主按需匹配（需 catalog.search 授权）。
-export function songRow(song) {
+// key 为目录内的出现位置标识；缺省用歌曲 id。歌单按位置发号，同一首歌出现多次也各占一位。
+export function songRow(song, key) {
   const artists = song.artists.slice(0, 48).map(name => name.slice(0, 200))
   const credit = song.artists.join(' / ')
   const cover = coverThumbnailUrl(song.cover)
@@ -33,7 +34,7 @@ export function songRow(song) {
       }
   return {
     ...info,
-    sourceEntryId: String(song.id),
+    sourceEntryId: key === undefined ? String(song.id) : String(key),
     ...(credit && credit.length <= 8192 && {artistCredit: credit}),
     ...(cover && {artworkUrls: [cover]}),
     playback

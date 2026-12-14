@@ -19,9 +19,11 @@ const TITLES = {cloud: '音乐云盘', playlists: '我的歌单', daily: '每日
 const TAB_IDS = new Set(TABS.map(tab => tab.id))
 
 // 搜索页卡片：点击后打开标准页。
+// 宿主卡片副标题是单行不换行、也没有省略号（explore.css: white-space: nowrap），
+// 文案必须控制在卡片文案列宽内（iPhone 上约 8 个汉字），否则会溢出卡片。
 const CARD = {
   title: '网易云音乐',
-  description: '云盘 · 我的歌单 · 每日推荐',
+  description: '云盘 · 歌单 · 推荐',
   action: {command: COMMAND}
 }
 

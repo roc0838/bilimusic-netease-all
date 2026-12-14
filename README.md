@@ -10,7 +10,7 @@ BiliMusic 插件：用已登录的网易云音乐账号，在宿主内浏览**�
 | --- | --- |
 | 入口 | `contributes.slots`：`explore.cards` 卡片「网易云音乐」，放在搜索页，与官方「每日推荐」「音乐榜」并列 |
 | 页面 | `contributes.views`：`renderer: standard` + `registration: library` + `uiEntry: code/ui.js` |
-| 列表 | 宿主 `TrackList` 绑定本插件目录键，按游标懒加载（首屏 1 次请求） |
+| 列表 | 宿主 `TrackList` 绑定本插件目录键，按游标懒加载（首屏 1 次请求）；云盘为连续目录、歌单为固定顺序目录，点歌不再整表预读 |
 | 播放 | 宿主负责：`catalog.search`（B 站匹配）+ `player.control`（起播整表队列） |
 | 下钻 | 歌单行带 `directory: playlist:<id>`，按下后切到该歌单目录，页内提供「返回歌单」 |
 
@@ -23,7 +23,7 @@ npm install
 npm run build
 ```
 
-产物：`dist/roc0838.netease-all-1.1.0.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
+产物：`dist/roc0838.netease-all-1.1.1.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
 
 打包器会校验：产物不含裸模块导入（宿主沙箱只允许相对模块）、单行不超过 4000 字符（投稿 CI 的反混淆阈值）、图标文件存在。
 
@@ -31,17 +31,21 @@ npm run build
 
 | 分区 | 使用路由 | 说明 |
 | --- | --- | --- |
-| 音乐云盘 | `netease.cloud-songs` | 每页 100 首，按返回的原始条数推进游标；`count` 存在时以它判断是否到底 |
+| 音乐云盘 | `netease.cloud-songs` | 每页 100 首，按返回的原始条数推进游标；`count` 存在时以它判断是否到底。目录声明 `continuous: true`，队列取已加载页，播放到队尾再由宿主续读下一页 |
 | 我的歌单 | `netease.user-playlists` | 每页 100 个，按 `more` 继续 |
-| 歌单详情 | `netease.playlist-detail` + `netease.song-detail` | `trackIds` 决定全量顺序；内嵌 `tracks` 只有前 200 首，缺的按 100 首一批补查 |
+| 歌单详情 | `netease.playlist-detail` + `netease.song-detail` | `trackIds` 生成位置 id（`p0`、`p1`…）与顺序摘要；`total` = 曲目数；首屏后宿主按 `entries` 每次 32 条读取，缺失曲目按 200 首窗口对齐补查一次 |
 | 每日推荐 | `netease.daily-songs` | 单次请求，短期缓存 180 秒 |
 
 ## 宿主接口的易错点
 
 1. **`accounts.request` 只接受一个参数。** 传第二参数（如 `{signal}`）会直接报 `Invalid number of SDK arguments`。
 2. **响应字段投影把数字和布尔转成字符串。** `count` 是 `"1234"`、`hasMore` 是 `"true"`、`dt` 也是字符串；数组每层上限 2000 条。插件内统一用 `toInt` / `isTrue` 还原。
-3. **目录必须懒加载。** 宿主的 `ContentDirectory` 会在整表播放（`freeze`）时补齐所有页；首屏若整库预读，云盘 1000+ 首会连续发 7 次以上请求，容易超时并表现为「只有重试按钮」。
-4. **`kinds` 里没有的播放形态会被拒。** `playback` 为 `match` 或 `source` 时，宿主会临时要求 `catalog.search`（`providers: bilibili`、`kinds: video`）；未声明授权时点行没有反应。起播另需 `player.control`（`actions: play`）。
+3. **目录必须懒加载，而且选歌时不能整表预读。** 宿主的 `ContentDirectory.freeze()` 会对「非连续、且没有顺序清单」的目录循环 `more()` 直到没有 `next`。云盘 1234 首（100 首/页）意味着点一下要再发 12 次请求才开始播放；歌单 600 首还要逐页补查曲目。两种目录各有对应形态：
+   - **无界目录 / 无法预先得到 id 顺序**（云盘）→ `continuous: true`，省略 `total` 与 `order`。宿主直接用已加载页建队列，播到队尾时通过 `more` 追加。
+   - **固定顺序且 id 顺序已知**（歌单 `trackIds`）→ `reread: true` + `total` + `order: {offset: 0, ids, digest}`。`freeze` 只按 `orderOffset` 拉 id 分块（每块 ≤200），条目不随顺序清单下发，由宿主按 `entries` 每次 32 条懒加载。`digest` = 完整 id 数组 `JSON.stringify` 的 SHA-256（小写十六进制），插件自行实现 SHA-256，不依赖运行时的 WebCrypto。
+4. **同一目录版本里每个位置要有独立的 `sourceEntryId`。** 歌单里同一首歌出现两次时若两行用同一个歌曲 id，`ordered()` 的去重校验会直接判 stale。歌单用位置 id（`p0`、`p1`…），歌曲详情缺失（下架 / 灰歌）时降级成不可播放的占位行，而不是让整批 `entries` 失败。
+5. **卡片副标题是单行不换行、没有省略号。** `explore.css` 对 `.explore-card-copy small` 只写了 `white-space: nowrap`，超出文案列宽（iPhone 约 8 个汉字，360dp 机型约 102px）会直接溢出卡片。卡片文案要短，`description` 取 `云盘 · 歌单 · 推荐`。
+6. **`kinds` 里没有的播放形态会被拒。** `playback` 为 `match` 或 `source` 时，宿主会临时要求 `catalog.search`（`providers: bilibili`、`kinds: video`）；未声明授权时点行没有反应。起播另需 `player.control`（`actions: play`）。
 
 ## 目录行与播放
 
@@ -63,18 +67,19 @@ plugins/desktop/roc0838.netease-all/
   icons/entry.json                     # 插件矢量图标（卡片 / 页面共用）
   code/
     main.mjs                           # 命令、视图处理函数、插槽发布、providers 注册
-    netease.mjs                        # 账号连接与按需分页读取
+    netease.mjs                        # 账号连接、按需分页、歌单顺序清单与 entries 懒加载
     directory.mjs                      # 目录行构造（歌曲 / 歌单）
     data.mjs                           # 响应解析、数值还原、去重
+    sha256.mjs                         # 自包含 SHA-256（顺序清单 digest）
     plugin-error.mjs                   # 本地 PluginError（相对导入，兼容宿主沙箱）
 ```
 
 ## 版本与摘要
 
-- 插件版本：`1.1.0`
+- 插件版本：`1.1.1`
 - `minAppVersion`：`0.6.1`，`hostApiVersion`：2
-- 包大小：137,338 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
-- SHA256：`e4e4f9af8c8c9e89e0926bba5ef310eb5dff6deeb593903b14091cb654e57c21`
+- 包大小：144,200 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
+- SHA256：`bf254c57707a52e903afef303f134a39cafb89e9bbba6c1f825d6b310096ab55`
 
 ## 安装与使用
 
