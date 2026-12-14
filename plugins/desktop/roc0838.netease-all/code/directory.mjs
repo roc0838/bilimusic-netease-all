@@ -1,4 +1,4 @@
-import {PluginError} from '@bilimusic/plugin-sdk'
+import {PluginError} from './plugin-error.mjs'
 import {coverThumbnailUrl} from './data.mjs'
 
 // 歌曲行 -> 内容目录行。已绑定 B 站来源时用 source，否则用 match 让宿主按需匹配。

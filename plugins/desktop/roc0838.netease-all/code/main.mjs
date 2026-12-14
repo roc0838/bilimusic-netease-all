@@ -1,4 +1,4 @@
-import {PluginError} from '@bilimusic/plugin-sdk'
+import {PluginError} from './plugin-error.mjs'
 import {neteaseBoxDirectory, songRow, playlistRow} from './directory.mjs'
 import {
   mergeBindings,
