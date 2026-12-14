@@ -1,0 +1,88 @@
+{
+  "format": "bmplugin/1",
+  "id": "roc0838.netease-all",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": "code/main.js",
+  "permissions": [
+    {
+      "name": "accounts.connect",
+      "scope": {
+        "providers": ["netease"]
+      }
+    },
+    {
+      "name": "accounts.request",
+      "scope": {
+        "routes": [
+          "netease.cloud-songs",
+          "netease.user-playlists",
+          "netease.playlist-detail",
+          "netease.song-detail",
+          "netease.daily-songs"
+        ]
+      }
+    },
+    {
+      "name": "http.request",
+      "required": false,
+      "scope": {
+        "allow": [
+          {"origin": "https://p1.music.126.net", "pathPrefix": "/", "methods": ["GET"]},
+          {"origin": "https://p2.music.126.net", "pathPrefix": "/", "methods": ["GET"]},
+          {"origin": "https://p3.music.126.net", "pathPrefix": "/", "methods": ["GET"]},
+          {"origin": "https://p4.music.126.net", "pathPrefix": "/", "methods": ["GET"]}
+        ]
+      }
+    },
+    {
+      "name": "views.open",
+      "scope": {
+        "renderers": ["standard"]
+      }
+    },
+    {
+      "name": "extensions.provide",
+      "scope": {
+        "contracts": ["bilimusic.content.browse"]
+      }
+    }
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "open-cloud",
+        "title": "网易云音乐云盘",
+        "placements": ["plugin.tools"]
+      },
+      {
+        "id": "open-playlists",
+        "title": "我的网易云歌单",
+        "placements": ["plugin.tools"]
+      },
+      {
+        "id": "open-daily",
+        "title": "网易云每日推荐",
+        "placements": ["plugin.tools"]
+      }
+    ],
+    "providers": [
+      {
+        "id": "songs",
+        "contract": "bilimusic.content.browse",
+        "version": 1,
+        "title": "网易云音乐"
+      }
+    ]
+  }
+}
