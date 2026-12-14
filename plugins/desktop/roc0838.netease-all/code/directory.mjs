@@ -12,10 +12,25 @@ export function songRow(song) {
     ...(song.album && {album: song.album}),
     ...(song.durationMs && {durationMs: song.durationMs})
   }
-  const bound = song.bvid && /^BV[a-zA-Z0-9]{10}$/.test(song.bvid)
+  const partId = String(song.cid ?? '')
+  const bound = /^BV[a-zA-Z0-9]{10}$/.test(song.bvid ?? '')
+  // 协议只允许 match 带 title/artists/album/durationMs，不接受任何来源标识字段。
   const playback = bound
-    ? {kind: 'source', source: {provider: 'bilibili', videoId: song.bvid, ...(song.cid && {partId: String(song.cid)})}}
-    : {kind: 'match', ...info, ...(song.id && {recordId: String(song.id)})}
+    ? {
+        kind: 'source',
+        source: {
+          provider: 'bilibili',
+          videoId: song.bvid,
+          ...(/^[1-9]\d{0,19}$/.test(partId) && {partId})
+        }
+      }
+    : {
+        kind: 'match',
+        title: song.title,
+        artists,
+        ...(song.album && {album: song.album}),
+        ...(song.durationMs && {durationMs: song.durationMs})
+      }
   return {
     ...info,
     sourceEntryId: String(song.id),
@@ -56,6 +71,7 @@ export function neteaseBoxDirectory(sdk, {loadDirectory}) {
       listRevision: result.revision,
       total: rows.length,
       items: rows.slice(start, end),
+      reread: false,
       ...(end < rows.length && {next: String(end)})
     }
   })

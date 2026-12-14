@@ -1,0 +1,16 @@
+{
+  "name": "roc0838-netease-all",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BiliMusic 插件：网易云音乐云盘 / 我的歌单 / 每日推荐",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -2,14 +2,18 @@ import {PluginError} from './plugin-error.mjs'
 import {neteaseBoxDirectory, songRow, playlistRow} from './directory.mjs'
 import {
   mergeBindings,
-  parseCloud, parseDaily, parsePlaylists, parsePlaylistDetail, parseSongDetail
+  parseCloud, parseDaily, parsePlaylists, parsePlaylistDetail, parseSongDetail, parseTrackIds,
+  cloudPageCount, isTrue, toInt
 } from './data.mjs'
 
+// 宿主内置路由的 limit 上限是 200；云盘单次响应还受 2 MiB 限制，故固定 200 分批。
 const PAGE_SIZE = 200
-const MAX_PAGES = 40
+// 仅作死循环保护：200 × 100 = 20000 首。
+const MAX_PAGES = 100
+const MAX_PLAYLIST_PAGES = 20
+const MAX_DETAIL_PAGES = 100
 const BINDING_KEY = 'bindings'
 const PREFERENCE_KEY = 'source-selection-v1'
-const DETAIL_CACHE = 'detail-cache-v1'
 
 export function activate(sdk) {
   neteaseBoxDirectory(sdk, {loadDirectory})
@@ -58,59 +62,85 @@ export function activate(sdk) {
     }).catch(() => undefined)
   }
 
-  // 云盘分批读取，规避宿主 2MiB 单次响应上限（limit<=200）。
-  async function fetchCloud(connection, signal) {
-    const songs = []
+  // 云盘分批读取：路由 limit 上限 200，且单次响应受 2 MiB 限制。
+  // 以响应里的 count（总数）为准推进；缺失时退化为 hasMore + 满页判断。
+  async function fetchCloud(connection) {
+    const byId = new Map()
     let offset = 0
     for (let page = 0; page < MAX_PAGES; page++) {
-      signal?.throwIfAborted()
       const {data} = await sdk.accounts.request({
         route: 'netease.cloud-songs',
         connection,
         params: {limit: String(PAGE_SIZE), offset: String(offset)}
-      }, {signal})
-      const rows = parseCloud(data)
-      songs.push(...rows)
+      })
+      const raw = cloudPageCount(data)
+      for (const song of parseCloud(data)) if (!byId.has(song.id)) byId.set(song.id, song)
+      if (!raw) break
       offset += PAGE_SIZE
-      const hasMore = data?.hasMore === true || data?.data?.hasMore === true
-      if (!hasMore || rows.length < PAGE_SIZE) break
+      // 宿主投影把 count/hasMore 转成字符串，需按字符串解析。
+      const count = toInt(data?.count)
+      if (count !== undefined) {
+        if (offset >= count) break
+      } else if (!isTrue(data?.hasMore) && raw < PAGE_SIZE) {
+        break
+      }
     }
-    return songs
+    return [...byId.values()]
   }
 
-  async function fetchPlaylists(connection, signal) {
-    const {data} = await sdk.accounts.request({route: 'netease.user-playlists', connection}, {signal})
-    return parsePlaylists(data)
+  // 歌单列表：路由带 more / limit / offset，个人歌单可能超过一页 200 个。
+  async function fetchPlaylists(connection) {
+    const byId = new Map()
+    let offset = 0
+    for (let page = 0; page < MAX_PLAYLIST_PAGES; page++) {
+      const {data} = await sdk.accounts.request({
+        route: 'netease.user-playlists',
+        connection,
+        params: {limit: String(PAGE_SIZE), offset: String(offset)}
+      })
+      const raw = Array.isArray(data?.playlist) ? data.playlist.length : 0
+      for (const row of parsePlaylists(data)) if (!byId.has(row.id)) byId.set(row.id, row)
+      if (!raw || raw < PAGE_SIZE || !isTrue(data?.more)) break
+      offset += PAGE_SIZE
+    }
+    return [...byId.values()]
   }
 
-  async function fetchPlaylistSongs(connection, playlistId, signal) {
+  // 歌单详情：v6 只允许传 id（n/s 是静态 200），所以超过 200 首的歌单
+  // 必须用 trackIds 顺序 + song-detail 分批补齐缺失曲目，不能只看 tracks 是否为空。
+  async function fetchPlaylistSongs(connection, playlistId) {
     const {data} = await sdk.accounts.request({
       route: 'netease.playlist-detail',
       connection,
       params: {id: String(playlistId)}
-    }, {signal})
-    let songs = parsePlaylistDetail(data)
-    if (!songs.length) {
-      const ids = (data?.playlist?.trackIds ?? []).map(item => String(item?.id ?? '')).filter(id => /^\d{1,20}$/.test(id))
-      for (let i = 0; i < ids.length && songs.length < 800; i += 200) {
-        signal?.throwIfAborted()
-        const batch = ids.slice(i, i + 200).map(id => ({id: Number(id)}))
-        const detail = await sdk.accounts.request({
-          route: 'netease.song-detail',
-          connection,
-          params: {c: JSON.stringify(batch)}
-        }, {signal})
-        songs.push(...parseSongDetail(detail))
-      }
+    })
+    const embedded = parsePlaylistDetail(data)
+    const order = parseTrackIds(data)
+    const byId = new Map(embedded.map(song => [song.id, song]))
+    if (!order.length) return embedded
+
+    const missing = order.filter(id => !byId.has(id))
+    for (let i = 0; i < missing.length && i < MAX_DETAIL_PAGES * PAGE_SIZE; i += PAGE_SIZE) {
+      const batch = missing.slice(i, i + PAGE_SIZE).map(id => ({id: Number(id)}))
+      const detail = await sdk.accounts.request({
+        route: 'netease.song-detail',
+        connection,
+        params: {c: batch}
+      })
+      for (const song of parseSongDetail(detail)) if (!byId.has(song.id)) byId.set(song.id, song)
     }
-    return songs
+
+    const ordered = order.map(id => byId.get(id)).filter(Boolean)
+    const seen = new Set(ordered.map(song => song.id))
+    // trackIds 之外的残留曲目追加在末尾，避免极端响应下丢歌。
+    for (const song of embedded) if (!seen.has(song.id)) ordered.push(song)
+    return ordered
   }
 
   // 目录数据缓存：按「账号:目录」存原始歌曲/歌单，避免翻页与关页后续播时重复请求。
   const listCache = new Map()
   const CACHE_TTL = 120_000
 
-  // 拉取指定目录的原始数据（不含绑定），命中缓存直接复用。
   async function fetchDirectory(connection, directory) {
     const key = connection + '|' + directory
     const cached = listCache.get(key)
@@ -147,13 +177,6 @@ export function activate(sdk) {
     return {rows, revision: directory}
   }
 
-  // 强制刷新：清缓存并重新拉取当前目录。
-  async function refresh(directory) {
-    const connection = currentConnection || await pickConnection()
-    listCache.delete(connection + '|' + directory)
-    return loadDirectory(directory)
-  }
-
   async function openCloud() {
     await pickConnection()
     return sdk.views.open('songs', {directory: 'cloud'})
@@ -167,17 +190,9 @@ export function activate(sdk) {
     return sdk.views.open('songs', {directory: 'daily'})
   }
 
-  // 刷新当前分区：清缓存后重新打开目录（上传新歌后手动触发）。
-  async function refreshCloud() {
-    await pickConnection()
-    if (currentConnection) listCache.delete(currentConnection + '|cloud')
-    return sdk.views.open('songs', {directory: 'cloud'})
-  }
-
   sdk.commands.bind('open-cloud', openCloud)
   sdk.commands.bind('open-playlists', openPlaylists)
   sdk.commands.bind('open-daily', openDaily)
-  sdk.commands.bind('refresh-cloud', refreshCloud)
 
   return {activate: true}
 }

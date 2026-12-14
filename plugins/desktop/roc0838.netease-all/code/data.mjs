@@ -10,6 +10,18 @@ function safeId(value) {
   return /^\d{1,20}$/.test(id) ? id : undefined
 }
 
+// 宿主的字段投影把数字与布尔都转成字符串（count/hasMore/dt 皆是），这里统一还原。
+export function toInt(value) {
+  const number = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && /^\d{1,16}$/.test(value) ? Number(value) : NaN
+  return Number.isSafeInteger(number) ? number : undefined
+}
+
+export function isTrue(value) {
+  return value === true || value === 'true'
+}
+
 export function coverThumbnailUrl(cover) {
   const text = String(cover ?? '')
   const marker = text.search(/[?#]/)
@@ -42,19 +54,19 @@ function normalizeSong(raw) {
     : label(artistsRaw) ? [label(artistsRaw)] : []
   const albumRaw = simple.al ?? simple.album ?? raw.album
   const album = label(typeof albumRaw === 'string' ? albumRaw : albumRaw?.name)
-  const duration = simple.dt ?? simple.duration ?? raw.dt ?? raw.duration
+  const duration = toInt(simple.dt ?? simple.duration ?? raw.dt ?? raw.duration)
   const coverRaw = label(simple.al?.picUrl ?? simple.album?.picUrl)
   return Object.fromEntries(Object.entries({
     id,
     title,
     artists,
     ...(album && {album}),
-    ...(Number.isSafeInteger(duration) && duration > 0 && {durationMs: duration}),
+    ...(duration && duration > 0 && {durationMs: duration}),
     ...(coverRaw && {cover: coverRaw})
   }).filter(([, value]) => value !== undefined))
 }
 
-function uniqueSongs(values, limit = 500) {
+function uniqueSongs(values, limit = 20000) {
   const ids = new Set()
   const result = []
   for (const raw of values ?? []) {
@@ -74,6 +86,14 @@ export function parseCloud(response) {
   return uniqueSongs(rows)
 }
 
+// 云盘单页原始条数（用于判断分页是否推进，不能使用去重后的长度）。
+export function cloudPageCount(response) {
+  const data = response?.data
+  if (Array.isArray(data)) return data.length
+  if (Array.isArray(response?.cloudSongs)) return response.cloudSongs.length
+  return 0
+}
+
 // 每日推荐：data.dailySongs / data.recommend / recommend / dailySongs。
 export function parseDaily(response) {
   const values = response?.data?.dailySongs ?? response?.data?.recommend ?? response?.recommend ?? response?.dailySongs
@@ -90,12 +110,14 @@ export function parsePlaylists(response) {
     const name = label(raw?.name)
     if (!id || !name || ids.has(id)) continue
     ids.add(id)
+    const trackCount = toInt(raw.trackCount)
+    const playCount = toInt(raw.playCount)
     result.push(Object.fromEntries(Object.entries({
       id,
       name,
       ...(label(raw.coverImgUrl ?? raw.picUrl) && {cover: label(raw.coverImgUrl ?? raw.picUrl)}),
-      ...(Number.isSafeInteger(raw.trackCount) && {trackCount: raw.trackCount}),
-      ...(Number.isSafeInteger(raw.playCount) && {playCount: raw.playCount})
+      ...(trackCount !== undefined && {trackCount}),
+      ...(playCount !== undefined && {playCount})
     }).filter(([, value]) => value !== undefined)))
     if (result.length >= 500) break
   }

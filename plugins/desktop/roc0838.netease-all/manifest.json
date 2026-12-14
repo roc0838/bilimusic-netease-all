@@ -3,7 +3,7 @@
   "id": "roc0838.netease-all",
   "version": "1.0.0",
   "hostApiVersion": 2,
-  "minAppVersion": "0.6.0",
+  "minAppVersion": "0.6.1",
   "platforms": [
     "macos",
     "windows",
