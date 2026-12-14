@@ -1,11 +1,11 @@
 // 网易云只读路由响应解析：云盘 / 歌单列表 / 歌单详情 / 每日推荐。
-// 上游 0.6.2 宿主已在账号代理层过滤字段，这里只做规范化与去重。
+// 宿主账号代理层已按路由过滤字段，这里只做规范化、去重与类型还原。
 
 function label(value) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 512) : undefined
 }
 
-function safeId(value) {
+export function safeId(value) {
   const id = String(value ?? '')
   return /^\d{1,20}$/.test(id) ? id : undefined
 }
@@ -66,7 +66,7 @@ function normalizeSong(raw) {
   }).filter(([, value]) => value !== undefined))
 }
 
-function uniqueSongs(values, limit = 20000) {
+export function uniqueSongs(values, limit = 2000) {
   const ids = new Set()
   const result = []
   for (const raw of values ?? []) {
@@ -83,10 +83,10 @@ function uniqueSongs(values, limit = 20000) {
 export function parseCloud(response) {
   const data = response?.data
   const rows = Array.isArray(data) ? data : Array.isArray(response?.cloudSongs) ? response.cloudSongs : []
-  return uniqueSongs(rows)
+  return uniqueSongs(rows, 500)
 }
 
-// 云盘单页原始条数（用于判断分页是否推进，不能使用去重后的长度）。
+// 云盘单页原始条数（用于推进游标，不能用去重后的长度）。
 export function cloudPageCount(response) {
   const data = response?.data
   if (Array.isArray(data)) return data.length
@@ -97,7 +97,7 @@ export function cloudPageCount(response) {
 // 每日推荐：data.dailySongs / data.recommend / recommend / dailySongs。
 export function parseDaily(response) {
   const values = response?.data?.dailySongs ?? response?.data?.recommend ?? response?.recommend ?? response?.dailySongs
-  return uniqueSongs(Array.isArray(values) ? values : [])
+  return uniqueSongs(Array.isArray(values) ? values : [], 1000)
 }
 
 // 歌单列表：playlist[]，每项 id/name/coverImgUrl/picUrl/trackCount/playCount。
@@ -112,10 +112,11 @@ export function parsePlaylists(response) {
     ids.add(id)
     const trackCount = toInt(raw.trackCount)
     const playCount = toInt(raw.playCount)
+    const cover = label(raw.coverImgUrl ?? raw.picUrl)
     result.push(Object.fromEntries(Object.entries({
       id,
       name,
-      ...(label(raw.coverImgUrl ?? raw.picUrl) && {cover: label(raw.coverImgUrl ?? raw.picUrl)}),
+      ...(cover && {cover}),
       ...(trackCount !== undefined && {trackCount}),
       ...(playCount !== undefined && {playCount})
     }).filter(([, value]) => value !== undefined)))
@@ -124,14 +125,14 @@ export function parsePlaylists(response) {
   return result
 }
 
-// 歌单详情：playlist.tracks[]。
+// 歌单详情：playlist.tracks[]（最多 n=200 首）。
 export function parsePlaylistDetail(response) {
   const playlist = response?.data?.playlist ?? response?.playlist
   const tracks = playlist?.tracks
-  return uniqueSongs(Array.isArray(tracks) ? tracks : [])
+  return uniqueSongs(Array.isArray(tracks) ? tracks : [], 1000)
 }
 
-// 未被详情内嵌的 trackId，交给 song-detail 分批补全。
+// 歌单全量顺序：playlist.trackIds[].id。
 export function parseTrackIds(response) {
   const playlist = response?.data?.playlist ?? response?.playlist
   const ids = playlist?.trackIds
@@ -140,20 +141,18 @@ export function parseTrackIds(response) {
     : []
 }
 
+// 歌单元信息（标题与曲目数）。
+export function parsePlaylistMeta(response) {
+  const playlist = response?.data?.playlist ?? response?.playlist
+  if (!playlist || typeof playlist !== 'object') return {}
+  return {
+    name: label(playlist.name),
+    trackCount: toInt(playlist.trackCount)
+  }
+}
+
 // song-detail 返回 songs[]。
 export function parseSongDetail(response) {
   const values = response?.data?.songs ?? response?.songs
-  return uniqueSongs(Array.isArray(values) ? values : [])
-}
-
-export function identity(song) {
-  const {title, artists, album, durationMs} = song
-  return {title, artists, ...(album ? {album} : {}), ...(durationMs ? {durationMs} : {})}
-}
-
-export function mergeBindings(songs, binding) {
-  return songs.map(song => {
-    const choice = binding[song.id]
-    return choice?.bvid ? {...song, ...choice} : song
-  })
+  return uniqueSongs(Array.isArray(values) ? values : [], 200)
 }

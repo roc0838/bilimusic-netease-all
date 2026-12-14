@@ -1,7 +1,7 @@
 {
   "format": "bmplugin/1",
   "id": "roc0838.netease-all",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "hostApiVersion": 2,
   "minAppVersion": "0.6.1",
   "platforms": [
@@ -52,28 +52,65 @@
       }
     },
     {
+      "name": "views.contribute"
+    },
+    {
       "name": "extensions.provide",
       "scope": {
         "contracts": ["bilimusic.content.browse"]
       }
+    },
+    {
+      "name": "catalog.search",
+      "scope": {
+        "providers": ["bilibili"],
+        "kinds": ["video"]
+      }
+    },
+    {
+      "name": "player.control",
+      "scope": {
+        "actions": ["play"]
+      }
     }
   ],
   "contributes": {
+    "icons": [
+      {
+        "id": "entry",
+        "entry": "icons/entry.json",
+        "name": "main"
+      }
+    ],
     "commands": [
       {
-        "id": "open-cloud",
-        "title": "网易云音乐云盘",
-        "placements": ["plugin.tools"]
-      },
+        "id": "open",
+        "title": "网易云音乐",
+        "placements": ["plugin.tools"],
+        "icon": {"kind": "plugin", "id": "entry"}
+      }
+    ],
+    "views": [
       {
-        "id": "open-playlists",
-        "title": "我的网易云歌单",
-        "placements": ["plugin.tools"]
-      },
+        "id": "library",
+        "title": "网易云音乐",
+        "presentation": "page",
+        "renderer": "standard",
+        "registration": "library",
+        "uiEntry": "code/ui.js",
+        "components": ["Stack", "Tabs", "Text", "Button", "TrackList"],
+        "skeleton": "list",
+        "icon": {"kind": "plugin", "id": "entry"}
+      }
+    ],
+    "slots": [
       {
-        "id": "open-daily",
-        "title": "网易云每日推荐",
-        "placements": ["plugin.tools"]
+        "id": "netease",
+        "title": "网易云音乐",
+        "placement": "explore.cards",
+        "template": "card",
+        "command": "open",
+        "icon": {"kind": "plugin", "id": "entry"}
       }
     ],
     "providers": [

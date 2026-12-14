@@ -1,4 +1,4 @@
-// 从源码构建确定性 .bmplugin：esbuild 打包 -> 固定时间戳 ZIP。
+// 从源码构建确定性 .bmplugin：esbuild 打包逻辑入口与标准页入口 -> 固定时间戳 ZIP。
 // 用法：npm install && npm run build
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url'
 const root = path.dirname(fileURLToPath(import.meta.url))
 const ID = 'roc0838.netease-all'
 const pluginDir = path.join(root, 'plugins', 'desktop', ID)
+const uiSource = path.join(root, 'src', 'ui.mjs')
 
 const utf8 = 0x0800
 const regularFile = 0x81a4
@@ -15,6 +16,8 @@ const minimumDate = 0x0021
 const localSignature = 0x04034b50
 const centralSignature = 0x02014b50
 const endSignature = 0x06054b50
+// 投稿 CI 的反混淆阈值：单行超过 4001 字符会告警。
+const MAX_LINE = 4000
 
 const crcTable = Uint32Array.from({length: 256}, (_, index) => {
   let value = index
@@ -37,31 +40,55 @@ try {
 
 const manifestBytes = fs.readFileSync(path.join(pluginDir, 'manifest.json'))
 const manifest = JSON.parse(manifestBytes.toString('utf8'))
-
-// 入口打包为单文件：仅相对导入会被内联，产物不含裸模块导入（宿主沙箱只允许相对模块）。
-const bundled = await esbuild.build({
-  entryPoints: [path.join(pluginDir, 'code', 'main.mjs')],
-  bundle: true,
-  format: 'esm',
-  charset: 'utf8',
-  minify: false,
-  legalComments: 'none',
-  target: 'es2022',
-  write: false,
-  logLevel: 'silent'
-})
-let code = bundled.outputFiles[0].text
-// 去掉 esbuild 生成的源文件路径注释，避免包里出现本地路径。
-code = code.replace(/^(?:\/\/[^\n]*\n)+/, '')
-if (/^\s*import .* from ['"][^.]/m.test(code)) {
-  console.error('产物仍含裸模块导入，会被宿主沙箱判为禁止能力')
+const view = (manifest.contributes?.views ?? []).find(item => item.renderer === 'standard')
+if (!view || !view.uiEntry) {
+  console.error('清单缺少标准页声明（renderer: standard + uiEntry）')
   process.exit(1)
 }
 
+// 入口打包为单文件：仅相对导入会被内联，产物不含裸模块导入（宿主沙箱只允许相对模块）。
+async function bundle(entryPoint, label) {
+  const built = await esbuild.build({
+    entryPoints: [entryPoint],
+    bundle: true,
+    format: 'esm',
+    charset: 'utf8',
+    minify: false,
+    legalComments: 'none',
+    target: 'es2022',
+    write: false,
+    logLevel: 'silent'
+  })
+  // 去掉 esbuild 生成的源文件路径注释，避免包里出现本地路径。
+  const code = built.outputFiles[0].text.replace(/^(?:\/\/[^\n]*\n)+/, '')
+  if (/^\s*import .* from ['"][^.]/m.test(code)) {
+    console.error(label + ' 产物仍含裸模块导入，会被宿主沙箱判为禁止能力')
+    process.exit(1)
+  }
+  const longest = code.split('\n').reduce((max, line) => Math.max(max, line.length), 0)
+  if (longest > MAX_LINE) {
+    console.error(label + ' 产物存在超长行（' + longest + ' 字符），可能被投稿 CI 判为混淆')
+    process.exit(1)
+  }
+  return code
+}
+
+const entryCode = await bundle(path.join(pluginDir, 'code', 'main.mjs'), '逻辑入口')
+const uiCode = await bundle(uiSource, '标准页入口')
+
 const files = new Map([
   ['manifest.json', manifestBytes],
-  [manifest.entry, Buffer.from(code, 'utf8')]
+  [manifest.entry, Buffer.from(entryCode, 'utf8')],
+  [view.uiEntry, Buffer.from(uiCode, 'utf8')]
 ])
+for (const icon of manifest.contributes?.icons ?? []) {
+  const iconPath = path.join(pluginDir, icon.entry)
+  if (!fs.existsSync(iconPath)) {
+    console.error('图标文件缺失：' + icon.entry)
+    process.exit(1)
+  }
+  files.set(icon.entry, fs.readFileSync(iconPath))
+}
 
 const fileData = []
 const central = []
@@ -111,4 +138,5 @@ fs.mkdirSync(distDir, {recursive: true})
 const out = path.join(distDir, `${ID}-${manifest.version}.bmplugin`)
 fs.writeFileSync(out, bytes)
 console.log('BUILT:', path.relative(root, out), bytes.length, 'bytes')
+console.log('files:', [...files.keys()].sort().join(', '))
 console.log('SHA256:', createHash('sha256').update(bytes).digest('hex'))
