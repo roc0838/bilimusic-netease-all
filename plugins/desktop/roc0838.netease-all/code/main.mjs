@@ -5,7 +5,7 @@ import {neteaseClient} from './netease.mjs'
 import {createLogger, mask} from './log.mjs'
 import {PluginError} from './plugin-error.mjs'
 
-const VERSION = '1.1.2'
+const VERSION = '1.1.3'
 const PROVIDER = 'songs'
 const VIEW = 'library'
 const REGISTRATION = 'library'

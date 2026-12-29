@@ -23,7 +23,7 @@ npm install
 npm run build
 ```
 
-产物：`dist/roc0838.netease-all-1.1.2.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
+产物：`dist/roc0838.netease-all-1.1.3.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
 
 打包器会校验：产物不含裸模块导入（宿主沙箱只允许相对模块）、单行不超过 4000 字符（投稿 CI 的反混淆阈值）、图标文件存在。
 
@@ -77,12 +77,12 @@ plugins/desktop/roc0838.netease-all/
 
 ## 版本与摘要
 
-- 插件版本：`1.1.2`
+- 插件版本：`1.1.3`
 - `minAppVersion`：`0.6.1`，`hostApiVersion`：2
 - 包大小：152,588 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
-- SHA256：`1bbab299c853b23431228e99f202a6a40a291017d003c852ea5af346fcd340c0`
+- SHA256：`2e2d14b47d89b98a30fe5340ac326fab93414a1a0cf242b4d179c1aaa8e371f2`
 
-## 诊断日志与一键导出（1.1.2）
+## 诊断日志与一键导出（1.1.2 引入，1.1.3 沙箱兼容修订）
 
 标准页底部「导出诊断日志」按钮把内存日志写入剪贴板，用户直接粘贴即可反馈问题。
 
