@@ -5,7 +5,7 @@ import {neteaseClient} from './netease.mjs'
 import {createLogger, mask} from './log.mjs'
 import {PluginError} from './plugin-error.mjs'
 
-const VERSION = '1.1.3'
+const VERSION = '1.1.4'
 const PROVIDER = 'songs'
 const VIEW = 'library'
 const REGISTRATION = 'library'
@@ -15,9 +15,10 @@ const SLOT = 'netease'
 const TABS = [
   {id: 'cloud', label: '云盘'},
   {id: 'playlists', label: '歌单'},
-  {id: 'daily', label: '每日推荐'}
+  {id: 'daily', label: '推荐'}
 ]
-const TITLES = {cloud: '音乐云盘', playlists: '我的歌单', daily: '每日推荐'}
+// 标题行：平台名 · 栏目 · 用户名 · 日志（按钮与标题同一行渲染在 ui.mjs）。
+const TITLES = {cloud: '网易云音乐 · 云盘', playlists: '网易云音乐 · 歌单', daily: '网易云音乐 · 推荐'}
 const TAB_IDS = new Set(TABS.map(tab => tab.id))
 
 // 搜索页卡片：点击后打开标准页。
