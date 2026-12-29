@@ -48,6 +48,19 @@ export default defineView((root, initial) => {
       children.push(element('TrackList', list))
     }
 
+    // 诊断日志导出：一键复制到剪贴板；复制失败时展示末尾片段供截图反馈。
+    children.push(element('Button', {
+      label: '导出诊断日志',
+      tone: 'secondary',
+      onPress: () => ({action: 'exportLog'})
+    }))
+    if (typeof data.exportStatus === 'string' && data.exportStatus) {
+      children.push(element('Text', {value: data.exportStatus, tone: 'secondary', lines: 3}))
+    }
+    if (typeof data.logPreview === 'string' && data.logPreview) {
+      children.push(element('Text', {value: data.logPreview, tone: 'secondary', lines: 12}))
+    }
+
     root.replaceChildren(element('Stack', {direction: 'column', gap: 'medium', padding: 'small'}, ...children))
   }
   update(initial)

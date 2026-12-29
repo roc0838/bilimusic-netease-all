@@ -23,7 +23,7 @@ npm install
 npm run build
 ```
 
-产物：`dist/roc0838.netease-all-1.1.1.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
+产物：`dist/roc0838.netease-all-1.1.2.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
 
 打包器会校验：产物不含裸模块导入（宿主沙箱只允许相对模块）、单行不超过 4000 字符（投稿 CI 的反混淆阈值）、图标文件存在。
 
@@ -71,15 +71,25 @@ plugins/desktop/roc0838.netease-all/
     directory.mjs                      # 目录行构造（歌曲 / 歌单）
     data.mjs                           # 响应解析、数值还原、去重
     sha256.mjs                         # 自包含 SHA-256（顺序清单 digest）
+    log.mjs                            # 内存环形诊断日志、脱敏与一键导出报告
     plugin-error.mjs                   # 本地 PluginError（相对导入，兼容宿主沙箱）
 ```
 
 ## 版本与摘要
 
-- 插件版本：`1.1.1`
+- 插件版本：`1.1.2`
 - `minAppVersion`：`0.6.1`，`hostApiVersion`：2
-- 包大小：144,200 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
-- SHA256：`bf254c57707a52e903afef303f134a39cafb89e9bbba6c1f825d6b310096ab55`
+- 包大小：153,190 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
+- SHA256：`afb173c8b7121b845c4fb1864fb8acc47c256a051092db3cada12ef275d512a6`
+
+## 诊断日志与一键导出（1.1.2）
+
+标准页底部「导出诊断日志」按钮把内存日志写入剪贴板，用户直接粘贴即可反馈问题。
+
+- 记录范围：`accounts.list` / `accounts.connect` / `accounts.request` / `browse` / 页面动作；完整保留**原始错误码与错误消息**，以及成功响应的顶层键名、数组长度、`count`/`hasMore`/`more` 与首条记录键名。
+- 隐私：内存最多 150 条，不落盘、不上传；账号昵称与连接句柄做掩码，不含 cookie/token。
+- 权限：`clipboard.write`（`types: ["text"]`），仅在点击按钮时调用，宿主弹出一次写入确认；iOS 支持，`files.write` 不支持 iOS 故未采用。
+- 复制被拒时降级为页面展示末尾日志片段，可截图反馈；关键事件同时镜像到宿主 `diagnostics.log`（owned，无额外权限）。
 
 ## 安装与使用
 

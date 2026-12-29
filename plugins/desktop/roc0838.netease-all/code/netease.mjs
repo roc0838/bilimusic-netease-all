@@ -7,6 +7,7 @@
 //    因此云盘声明 continuous（增量队列，按就绪页起播），歌单提供 order + total（顺序清单只传位置 id，
 //    条目按 entries 每次 32 条懒加载），两者都不再在点击时整表预读。
 import {PluginError} from './plugin-error.mjs'
+import {createLogger, flat, mask, shape} from './log.mjs'
 import {sha256Hex} from './sha256.mjs'
 import {
   cloudPageCount, isTrue, parseCloud, parseDaily, parsePlaylistDetail, parsePlaylistMeta,
@@ -27,7 +28,7 @@ const TTL = 180_000
 // 歌单上下文按 LRU 保留：同一页面生命周期内顺序清单的 digest 必须保持不变。
 const CONTEXT_LIMIT = 16
 
-export function neteaseClient(sdk) {
+export function neteaseClient(sdk, log = createLogger(sdk)) {
   const accounts = new Map()
   const dailyCache = new Map()
   const playlistsCache = new Map()
@@ -35,10 +36,21 @@ export function neteaseClient(sdk) {
   let label = ''
 
   async function list() {
-    const rows = await sdk.accounts.list('netease')
-    accounts.clear()
-    for (const row of rows) if (row && typeof row.ref === 'string') accounts.set(row.ref, row)
-    return rows
+    const t0 = Date.now()
+    try {
+      const rows = await sdk.accounts.list('netease')
+      accounts.clear()
+      for (const row of rows) if (row && typeof row.ref === 'string') accounts.set(row.ref, row)
+      const states = rows.map(row => (row.state || '?') + ':' + mask(row.ref) + ':' + mask(row.label)).join(',')
+      log.add('accounts.list', {ok: true, ms: Date.now() - t0, count: rows.length, states})
+      return rows
+    } catch (error) {
+      log.add('accounts.list', {
+        ok: false, ms: Date.now() - t0,
+        code: error?.code || error?.name || 'unknown', message: error?.message || String(error)
+      })
+      throw error
+    }
   }
 
   // 只在已连接的账号里挑选，绝不在后台请求里弹登录（后台调用没有用户手势）。
@@ -47,26 +59,61 @@ export function neteaseClient(sdk) {
     if (known && known.state === 'connected') return connection
     const rows = accounts.size ? [...accounts.values()] : await list()
     const ready = rows.filter(row => row.state === 'connected')
-    if (!ready.length) throw new PluginError('auth_required', '请先连接网易云音乐账号。')
+    if (!ready.length) {
+      log.add('account.select', {
+        ok: false, code: 'auth_required', known: accounts.size,
+        states: rows.map(row => (row.state || '?') + ':' + mask(row.ref)).join(',')
+      })
+      throw new PluginError('auth_required', '请先连接网易云音乐账号。')
+    }
     connection = ready[0].ref
     label = typeof ready[0].label === 'string' ? ready[0].label : ''
+    log.add('account.select', {ok: true, conn: mask(connection), label: mask(label), cached: Boolean(known)})
     return connection
   }
 
   // 命令或页面动作里调用：允许触发宿主登录流程。
   async function connect() {
-    const rows = await list()
-    if (rows.some(row => row.state === 'connected')) return connected()
-    await sdk.accounts.connect('netease')
-    const refreshed = await list()
-    if (!refreshed.some(row => row.state === 'connected')) throw new PluginError('auth_required', '尚未完成网易云音乐登录。')
-    return connected()
+    log.add('account.connect', {ok: true, stage: 'begin'})
+    try {
+      const rows = await list()
+      if (rows.some(row => row.state === 'connected')) return connected()
+      await sdk.accounts.connect('netease')
+      const refreshed = await list()
+      if (!refreshed.some(row => row.state === 'connected')) {
+        log.add('account.connect', {ok: false, code: 'auth_required', message: '登录后仍无已连接账号'})
+        throw new PluginError('auth_required', '尚未完成网易云音乐登录。')
+      }
+      return connected()
+    } catch (error) {
+      log.add('account.connect', {
+        ok: false, code: error?.code || error?.name || 'unknown', message: error?.message || String(error)
+      })
+      throw error
+    }
   }
 
   async function read(route, params) {
-    const ref = await connected()
-    const {data} = await sdk.accounts.request({route, connection: ref, ...(params ? {params} : {})})
-    return data && typeof data === 'object' ? data : {}
+    const t0 = Date.now()
+    let ref = ''
+    try {
+      ref = await connected()
+      const {data} = await sdk.accounts.request({route, connection: ref, ...(params ? {params} : {})})
+      log.add('request', {
+        ok: true, ms: Date.now() - t0, conn: mask(ref), route,
+        params: flat(params), data: shape(data)
+      })
+      return data && typeof data === 'object' ? data : {}
+    } catch (error) {
+      log.add('request', {
+        ok: false, ms: Date.now() - t0, conn: mask(ref), route,
+        params: flat(params),
+        code: error?.code || error?.name || 'unknown',
+        message: error?.message || String(error),
+        detail: flat(error?.toJSON?.() ?? error?.details)
+      })
+      throw error
+    }
   }
 
   function size(limit) {
@@ -252,7 +299,7 @@ export function neteaseClient(sdk) {
   }
 
   // 目录键：cloud / playlists / daily / playlist:<id>。
-  async function browse(input) {
+  async function browseInner(input) {
     const directory = typeof input?.directory === 'string' ? input.directory : ''
     if (!directory) throw new PluginError('invalid_argument', '缺少目录键。')
     const offset = cursorOf(input?.cursor)
@@ -283,6 +330,29 @@ export function neteaseClient(sdk) {
       return playlistBrowse(directory, id, input, pageSize)
     }
     throw new PluginError('not_found', '未知目录。')
+  }
+
+  async function browse(input) {
+    const t0 = Date.now()
+    const dir = typeof input?.directory === 'string' ? input.directory : ''
+    try {
+      const result = await browseInner(input)
+      log.add('browse', {
+        ok: true, ms: Date.now() - t0, dir,
+        cursor: input?.cursor ?? 0, limit: input?.limit,
+        count: Array.isArray(result.items) ? result.items.length : 0,
+        next: result.next, total: result.total,
+        continuous: result.continuous, reread: result.reread
+      })
+      return result
+    } catch (error) {
+      log.add('browse', {
+        ok: false, ms: Date.now() - t0, dir,
+        cursor: input?.cursor ?? 0, limit: input?.limit,
+        code: error?.code || error?.name || 'unknown', message: error?.message || String(error)
+      })
+      throw error
+    }
   }
 
   return {

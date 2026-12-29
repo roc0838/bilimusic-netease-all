@@ -1,9 +1,11 @@
-// 插件逻辑入口：内容目录提供者 + 标准页处理函数 + 搜索页入口卡片。
+// 插件逻辑入口：内容目录提供者 + 标准页处理函数 + 搜索页入口卡片 + 诊断日志导出。
 // 入口形态对齐作者官方插件（音乐榜 / 每日推荐）：explore.cards 卡片 + 标准页 TrackList，
 // 列表按游标懒加载，播放交给宿主（catalog.search 匹配 + player.control 播放）。
 import {neteaseClient} from './netease.mjs'
+import {createLogger, mask} from './log.mjs'
 import {PluginError} from './plugin-error.mjs'
 
+const VERSION = '1.1.2'
 const PROVIDER = 'songs'
 const VIEW = 'library'
 const REGISTRATION = 'library'
@@ -33,7 +35,9 @@ function text(error, fallback) {
 }
 
 export function activate(sdk) {
-  const client = neteaseClient(sdk)
+  const log = createLogger(sdk)
+  const client = neteaseClient(sdk, log)
+  let lastState = null
 
   function tabOf(value) {
     return TAB_IDS.has(value) ? value : 'cloud'
@@ -45,6 +49,10 @@ export function activate(sdk) {
       await client.connected()
       return {...base, directory: tab, status: 'ready', subtitle: client.label()}
     } catch (error) {
+      log.add('view.state', {
+        ok: false, tab, code: error?.code || error?.name || 'unknown',
+        message: error?.message || String(error)
+      })
       const code = error?.code
       return {
         ...base,
@@ -63,6 +71,11 @@ export function activate(sdk) {
       const info = await client.playlistInfo(id)
       return {...base, title: info.name, subtitle: info.subtitle, status: 'ready'}
     } catch (error) {
+      log.add('view.state', {
+        ok: false, tab: 'playlists', playlist: id,
+        code: error?.code || error?.name || 'unknown',
+        message: error?.message || String(error)
+      })
       const code = error?.code
       return {
         ...base,
@@ -78,24 +91,80 @@ export function activate(sdk) {
     return tabState(tabOf(payload?.tab))
   }
 
-  sdk.extensions.provide({id: PROVIDER, contract: 'bilimusic.content.browse', version: 1}, ({input}) => client.browse(input))
+  // 一键导出：把内存诊断日志写入剪贴板，用户粘贴即可发送。
+  // 复制被拒时降级为页面展示末尾日志片段，仍可截图反馈。
+  async function exportLog() {
+    const header = [
+      '插件版本: ' + VERSION,
+      '导出时间: ' + log.stamp(),
+      '账号昵称: ' + mask(client.label()),
+      '内存日志: ' + log.size() + ' 条'
+    ]
+    const report = log.report(header)
+    let copied = false
+    let notice = ''
+    let preview = ''
+    try {
+      await sdk.clipboard.write({type: 'text', value: report})
+      copied = true
+      notice = '日志已复制，可直接粘贴发送（' + report.length + ' 字符）'
+    } catch (error) {
+      notice = '复制失败：' + (error?.code || error?.message || 'unknown')
+      preview = report.slice(-700)
+    }
+    log.add('export', {
+      ok: copied, bytes: report.length,
+      ...(copied ? {} : {code: notice, message: notice})
+    })
+    const base = lastState || await tabState('cloud')
+    return {...base, exportStatus: notice, ...(preview ? {logPreview: preview} : {})}
+  }
 
-  sdk.views.handle(REGISTRATION, {
-    select: payload => tabState(tabOf(payload?.tab)),
-    playlist: payload => playlistState(payload?.id),
-    back: () => tabState('playlists'),
-    refresh,
+  const handlers = {
+    select: payload => {
+      log.add('view.action', {ok: true, action: 'select', tab: payload?.tab})
+      return tabState(tabOf(payload?.tab))
+    },
+    playlist: payload => {
+      log.add('view.action', {ok: true, action: 'playlist', id: payload?.id})
+      return playlistState(payload?.id)
+    },
+    back: () => {
+      log.add('view.action', {ok: true, action: 'back'})
+      return tabState('playlists')
+    },
+    refresh: payload => {
+      log.add('view.action', {ok: true, action: 'refresh', tab: payload?.tab, playlist: payload?.playlist})
+      return refresh(payload)
+    },
     connect: async () => {
+      log.add('view.action', {ok: true, action: 'connect'})
       try {
         await client.connect()
       } catch {
-        // 登录失败时由后续状态把原因带回去。
+        // 登录失败时由后续状态把原因带回去，原始错误已由数据层记录。
       }
       return tabState('cloud')
+    },
+    exportLog
+  }
+  const bound = {}
+  for (const [name, fn] of Object.entries(handlers)) {
+    bound[name] = async payload => {
+      const state = await fn(payload)
+      lastState = state
+      return state
     }
-  })
+  }
 
-  sdk.commands.bind(COMMAND, async () => sdk.views.open(VIEW, await tabState('cloud')))
+  sdk.extensions.provide({id: PROVIDER, contract: 'bilimusic.content.browse', version: 1}, ({input}) => client.browse(input))
+  sdk.views.handle(REGISTRATION, bound)
+
+  sdk.commands.bind(COMMAND, async () => {
+    const state = await tabState('cloud')
+    lastState = state
+    return sdk.views.open(VIEW, state)
+  })
 
   // 搜索页卡片：插槽首次可见时宿主投递 slotVisibilityChanged（订阅需 views.contribute）。
   // 部分运行环境（投稿 CI 的冒烟 SDK）不提供 views.on，这里做能力判断。
