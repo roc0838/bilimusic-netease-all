@@ -5,7 +5,7 @@ import {neteaseClient} from './netease.mjs'
 import {createLogger, mask} from './log.mjs'
 import {PluginError} from './plugin-error.mjs'
 
-const VERSION = '1.1.4'
+const VERSION = '1.1.5'
 const PROVIDER = 'songs'
 const VIEW = 'library'
 const REGISTRATION = 'library'
@@ -94,6 +94,8 @@ export function activate(sdk) {
 
   // 一键导出：把内存诊断日志写入剪贴板，用户粘贴即可发送。
   // 复制被拒时降级为页面展示末尾日志片段，仍可截图反馈。
+  // 注意：返回的状态会原样渲染到标准页，不能包含超长/非法字符，
+  // 也不能让 UI 收到越界的 Text 属性（见 src/ui.mjs 的契约说明）。
   async function exportLog() {
     const header = [
       '插件版本: ' + VERSION,
@@ -106,19 +108,24 @@ export function activate(sdk) {
     let notice = ''
     let preview = ''
     try {
+      if (!sdk.clipboard || typeof sdk.clipboard.write !== 'function') {
+        throw Object.assign(new Error('clipboard.write unavailable'), {code: 'unsupported'})
+      }
       await sdk.clipboard.write({type: 'text', value: report})
       copied = true
       notice = '日志已复制，可直接粘贴发送（' + report.length + ' 字符）'
     } catch (error) {
-      notice = '复制失败：' + (error?.code || error?.message || 'unknown')
-      preview = report.slice(-700)
+      const reason = text(error, 'unknown')
+      const code = typeof error?.code === 'string' && error.code ? error.code : ''
+      notice = '复制失败：' + (code ? code + ' ' : '') + reason
+      preview = '插件版本 ' + VERSION + ' · 日志 ' + log.size() + ' 条 · ' + notice + '\n' + report.slice(-1700)
     }
     log.add('export', {
       ok: copied, bytes: report.length,
       ...(copied ? {} : {code: notice, message: notice})
     })
     const base = lastState || await tabState('cloud')
-    return {...base, exportStatus: notice, ...(preview ? {logPreview: preview} : {})}
+    return {...base, exportStatus: notice.slice(0, 180), ...(preview ? {logPreview: preview} : {})}
   }
 
   const handlers = {
