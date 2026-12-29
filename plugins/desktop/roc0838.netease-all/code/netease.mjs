@@ -28,7 +28,7 @@ const TTL = 180_000
 // 歌单上下文按 LRU 保留：同一页面生命周期内顺序清单的 digest 必须保持不变。
 const CONTEXT_LIMIT = 16
 
-export function neteaseClient(sdk, log = createLogger(sdk)) {
+export function neteaseClient(sdk, log = createLogger()) {
   const accounts = new Map()
   const dailyCache = new Map()
   const playlistsCache = new Map()

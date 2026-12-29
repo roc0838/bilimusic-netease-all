@@ -79,8 +79,8 @@ plugins/desktop/roc0838.netease-all/
 
 - 插件版本：`1.1.2`
 - `minAppVersion`：`0.6.1`，`hostApiVersion`：2
-- 包大小：153,190 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
-- SHA256：`afb173c8b7121b845c4fb1864fb8acc47c256a051092db3cada12ef275d512a6`
+- 包大小：152,588 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
+- SHA256：`1bbab299c853b23431228e99f202a6a40a291017d003c852ea5af346fcd340c0`
 
 ## 诊断日志与一键导出（1.1.2）
 
@@ -89,7 +89,7 @@ plugins/desktop/roc0838.netease-all/
 - 记录范围：`accounts.list` / `accounts.connect` / `accounts.request` / `browse` / 页面动作；完整保留**原始错误码与错误消息**，以及成功响应的顶层键名、数组长度、`count`/`hasMore`/`more` 与首条记录键名。
 - 隐私：内存最多 150 条，不落盘、不上传；账号昵称与连接句柄做掩码，不含 cookie/token。
 - 权限：`clipboard.write`（`types: ["text"]`），仅在点击按钮时调用，宿主弹出一次写入确认；iOS 支持，`files.write` 不支持 iOS 故未采用。
-- 复制被拒时降级为页面展示末尾日志片段，可截图反馈；关键事件同时镜像到宿主 `diagnostics.log`（owned，无额外权限）。
+- 复制被拒时降级为页面展示末尾日志片段，可截图反馈。不调用 `diagnostics.log`：投稿沙箱不提供该能力的模拟数据，调用会产生未处理拒绝并使冒烟失败。
 
 ## 安装与使用
 

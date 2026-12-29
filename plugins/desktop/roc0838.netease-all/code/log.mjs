@@ -43,7 +43,7 @@ export function shape(data) {
   return out.join(' ')
 }
 
-export function createLogger(sdk) {
+export function createLogger() {
   const entries = []
   let seq = 0
 
@@ -60,19 +60,6 @@ export function createLogger(sdk) {
     }
     entries.push({seq, at: stamp(), stage, line: parts.join(' ')})
     if (entries.length > LIMIT) entries.splice(0, entries.length - LIMIT)
-    // 同步镜像到宿主诊断通道（owned，无需权限）；宿主只接受白名单字段。
-    try {
-      if (typeof sdk?.diagnostics?.log === 'function') {
-        const failed = fields.ok === false || fields.ok === 0
-        const code = typeof fields.code === 'string' && /^[\w.-]{1,64}$/.test(fields.code) ? fields.code : undefined
-        sdk.diagnostics.log(failed ? 'error' : 'info', stage, {
-          ...(code ? {code} : {}),
-          ...(typeof fields.ms === 'number' ? {elapsedMs: Math.round(fields.ms)} : {}),
-          ...(typeof fields.count === 'number' ? {count: fields.count} : {}),
-          result: failed ? 'failed' : 'ok'
-        })
-      }
-    } catch {}
   }
 
   function report(header = []) {

@@ -35,7 +35,7 @@ function text(error, fallback) {
 }
 
 export function activate(sdk) {
-  const log = createLogger(sdk)
+  const log = createLogger()
   const client = neteaseClient(sdk, log)
   let lastState = null
 
