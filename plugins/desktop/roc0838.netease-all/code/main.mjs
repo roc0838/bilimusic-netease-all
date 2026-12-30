@@ -5,7 +5,7 @@ import {neteaseClient} from './netease.mjs'
 import {createLogger, mask} from './log.mjs'
 import {PluginError} from './plugin-error.mjs'
 
-const VERSION = '1.1.5'
+const VERSION = '1.1.6'
 const PROVIDER = 'songs'
 const VIEW = 'library'
 const REGISTRATION = 'library'
@@ -92,10 +92,35 @@ export function activate(sdk) {
     return tabState(tabOf(payload?.tab))
   }
 
+  // 精简报告：用于首次写入失败后的重试与手动复制框，控制在 3000 字符内。
+  function compactReport(header) {
+    const rows = log.entries.slice(-25).map(item => '#' + item.seq + ' ' + item.at + ' ' + item.stage + ' ' + item.line)
+    return [
+      '=== BiliMusic 网易云插件 精简诊断日志 ===',
+      ...header,
+      '--- 最近 ' + rows.length + ' 条 ---',
+      ...rows
+    ].join('\n').slice(0, 3000)
+  }
+
+  function errorDetail(error) {
+    const code = typeof error?.code === 'string' && error.code ? error.code : (error?.name || '')
+    const message = text(error, '').slice(0, 120)
+    const keys = error && typeof error === 'object' ? Object.keys(error).slice(0, 8).join('|') : ''
+    return {code, message: message || 'unknown', keys}
+  }
+
+  function errorBrief(detail) {
+    return (detail.code ? detail.code + ' ' : '') + detail.message + (detail.keys ? ' [keys=' + detail.keys + ']' : '')
+  }
+
   // 一键导出：把内存诊断日志写入剪贴板，用户粘贴即可发送。
-  // 复制被拒时降级为页面展示末尾日志片段，仍可截图反馈。
-  // 注意：返回的状态会原样渲染到标准页，不能包含超长/非法字符，
-  // 也不能让 UI 收到越界的 Text 属性（见 src/ui.mjs 的契约说明）。
+  // iOS 宿主剪贴板桥可能返回 internal（0.6.2 实测）；失败后按顺序降级：
+  //   1) 用精简报告再试一次 clipboard.write；
+  //   2) 仍失败则展示 Input 手动复制框（长按全选复制，不依赖宿主剪贴板 API）
+  //      与末尾日志预览（截图反馈）。
+  // 同时记录原始错误字段并用 console.info 输出报告，供 0.6.6 实机 USB 调试抓日志。
+  // 注意：返回的状态会原样渲染到标准页，所有文本须满足宿主标准页契约。
   async function exportLog() {
     const header = [
       '插件版本: ' + VERSION,
@@ -106,26 +131,54 @@ export function activate(sdk) {
     const report = log.report(header)
     let copied = false
     let notice = ''
+    let manual = ''
     let preview = ''
-    try {
+    const errors = []
+    const tryCopy = async value => {
       if (!sdk.clipboard || typeof sdk.clipboard.write !== 'function') {
         throw Object.assign(new Error('clipboard.write unavailable'), {code: 'unsupported'})
       }
-      await sdk.clipboard.write({type: 'text', value: report})
+      await sdk.clipboard.write({type: 'text', value})
+    }
+    try {
+      await tryCopy(report)
       copied = true
       notice = '日志已复制，可直接粘贴发送（' + report.length + ' 字符）'
-    } catch (error) {
-      const reason = text(error, 'unknown')
-      const code = typeof error?.code === 'string' && error.code ? error.code : ''
-      notice = '复制失败：' + (code ? code + ' ' : '') + reason
-      preview = '插件版本 ' + VERSION + ' · 日志 ' + log.size() + ' 条 · ' + notice + '\n' + report.slice(-1700)
+    } catch (first) {
+      const compact = compactReport(header)
+      const firstDetail = errorDetail(first)
+      errors.push({attempt: 1, ...firstDetail})
+      try {
+        if (compact === report) throw first
+        await tryCopy(compact)
+        copied = true
+        notice = '精简日志已复制，可直接粘贴发送（' + compact.length + ' 字符）'
+      } catch (second) {
+        const secondDetail = errorDetail(second)
+        errors.push({attempt: 2, ...secondDetail})
+        notice = '复制失败：' + errorBrief(firstDetail) + '；精简重试：' + errorBrief(secondDetail)
+        manual = compact
+        preview = '插件版本 ' + VERSION + ' · 日志 ' + log.size() + ' 条 · ' + notice + '\n' + compact.slice(-700)
+      }
     }
     log.add('export', {
       ok: copied, bytes: report.length,
-      ...(copied ? {} : {code: notice, message: notice})
+      ...(copied ? {} : {code: notice, message: notice, errors})
     })
+    try {
+      if (typeof console !== 'undefined' && typeof console.info === 'function') {
+        console.info('[roc0838.netease-all] exportLog', notice, '\n' + report)
+      }
+    } catch {
+      // 旧宿主没有 console API 时不影响导出流程。
+    }
     const base = lastState || await tabState('cloud')
-    return {...base, exportStatus: notice.slice(0, 180), ...(preview ? {logPreview: preview} : {})}
+    return {
+      ...base,
+      exportStatus: notice.slice(0, 240),
+      ...(manual ? {logManual: manual} : {}),
+      ...(preview ? {logPreview: preview} : {})
+    }
   }
 
   const handlers = {

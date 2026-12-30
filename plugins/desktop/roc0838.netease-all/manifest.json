@@ -1,7 +1,7 @@
 {
   "format": "bmplugin/1",
   "id": "roc0838.netease-all",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "hostApiVersion": 2,
   "minAppVersion": "0.6.1",
   "platforms": [
@@ -104,7 +104,7 @@
         "renderer": "standard",
         "registration": "library",
         "uiEntry": "code/ui.js",
-        "components": ["Stack", "Tabs", "Text", "Button", "TrackList"],
+        "components": ["Stack", "Tabs", "Text", "Button", "Input", "TrackList"],
         "skeleton": "list",
         "icon": {"kind": "plugin", "id": "entry"}
       }

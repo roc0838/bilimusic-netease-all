@@ -115,6 +115,14 @@ function build(data) {
   if (typeof data.exportStatus === 'string' && data.exportStatus) {
     children.push(textNode(data.exportStatus, 3))
   }
+  // 剪贴板写入失败时的手动复制入口：Input.value ≤ 4096，长按即可全选复制，
+  // 不依赖宿主 clipboard.write 能力；与日志预览同时展示，便于截图反馈。
+  if (typeof data.logManual === 'string' && data.logManual) {
+    children.push(element('Input', {
+      label: '手动复制日志（长按全选）',
+      value: clean(data.logManual, 3900)
+    }))
+  }
   if (typeof data.logPreview === 'string' && data.logPreview) {
     for (const block of previewBlocks(data.logPreview)) {
       children.push(textNode(block, PREVIEW_LINES))

@@ -23,7 +23,7 @@ npm install
 npm run build
 ```
 
-产物：`dist/roc0838.netease-all-1.1.5.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
+产物：`dist/roc0838.netease-all-1.1.6.bmplugin`。构建为 `esbuild` 打包两个入口（逻辑入口 + 标准页 UI 入口）→ 固定时间戳 ZIP，同一份源码重复构建得到相同 SHA-256。
 
 打包器会校验：产物不含裸模块导入（宿主沙箱只允许相对模块）、单行不超过 4000 字符（投稿 CI 的反混淆阈值）、图标文件存在。
 
@@ -77,12 +77,12 @@ plugins/desktop/roc0838.netease-all/
 
 ## 版本与摘要
 
-- 插件版本：`1.1.5`
+- 插件版本：`1.1.6`
 - `minAppVersion`：`0.6.1`，`hostApiVersion`：2
-- 包大小：155,814 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
-- SHA256：`a07965a143f38ad285827b59dd88255ae82f423df7e99058acce23627d634feb`
+- 包大小：157,698 字节（含标准页 UI 运行时，其中 @remote-dom polyfill 约 110 KB）
+- SHA256：`f7420d06d4aa29fdac5b047cc35f4f8fcd2b2dfc2b8f41f6c4769e770eaa8e94`
 
-## 诊断日志与一键导出（1.1.2 引入，1.1.3 沙箱兼容修订，1.1.4 入口上移，1.1.5 页面防锁死）
+## 诊断日志与一键导出（1.1.2 引入，1.1.3 沙箱兼容修订，1.1.4 入口上移，1.1.5 页面防锁死，1.1.6 手动复制降级）
 
 标准页标题行末尾的「日志」按钮把内存日志写入剪贴板，用户直接粘贴即可反馈问题。
 
@@ -92,9 +92,10 @@ plugins/desktop/roc0838.netease-all/
 
 - 记录范围：`accounts.list` / `accounts.connect` / `accounts.request` / `browse` / 页面动作；完整保留**原始错误码与错误消息**，以及成功响应的顶层键名、数组长度、`count`/`hasMore`/`more` 与首条记录键名。
 - 隐私：内存最多 150 条，不落盘、不上传；账号昵称与连接句柄做掩码，不含 cookie/token。
-- 权限：`clipboard.write`（`types: ["text"]`），仅在点击按钮时调用，宿主弹出一次写入确认；iOS 支持，`files.write` 不支持 iOS 故未采用。
-- 复制失败时降级为页面展示日志片段（按行拆成多个 Text 块），可截图反馈；同时展示失败原因（错误码 + 消息）。
+- 权限：`clipboard.write`（`types: ["text"]`），仅在点击按钮时调用；iOS 0.6.2 实测原生桥返回 `internal / 插件操作失败`，故 1.1.6 增加手动复制降级。`files.write` 不支持 iOS 故未采用。
+- 复制失败后先用精简报告（≤3000 字符）再试一次 `clipboard.write`；仍失败则展示 `Input` 手动复制框（长按全选复制，不依赖宿主剪贴板 API）与末尾日志预览（可截图），提示含两次失败的错误码与原始错误字段。
 - 1.1.5 修复：降级预览曾使用 `Text.lines: 12`，超出宿主契约上限（1..8），导致整次页面更新校验失败、页面被锁死在「页面更新失败」且无法切换 Tab。现在所有 Text 的 `value` / `lines` 均按契约夹紧并清洗非法字符，渲染异常也有兜底树，不再可能毒化页面。
+- 0.6.6 宿主可用时通过 `console.info` 输出完整报告，配合 USB 实机调试 `bilimusic-plugin device logs --follow` 直接抓取；旧宿主无 console API 时安全跳过。
 - 不调用 `diagnostics.log`：投稿沙箱不提供该能力的模拟数据，调用会产生未处理拒绝并使冒烟失败。
 
 ## 安装与使用
@@ -104,7 +105,17 @@ plugins/desktop/roc0838.netease-all/
 3. 在搜索页点「网易云音乐」卡片，或用插件工具里的「网易云音乐」命令。
 4. 首次进入若未连接账号，页面会给出「连接网易云音乐」按钮。
 
-本地回环调试（`bilimusic-plugin dev`）只适用于 macOS / Windows / Linux 的**调试构建**宿主，iOS 正式版无法使用该入口。
+本地回环调试（`bilimusic-plugin dev`）只适用于 macOS / Windows / Linux 的**调试构建**宿主。0.6.6 起支持通过 USB / 局域网连接正式版 iOS 客户端进行实机调试，见下节。
+
+## 0.6.6 实机本地调试
+
+```sh
+npm install -g @bilimusic/plugin-tools@1.11.0
+node sync-cli-debug.mjs                         # 同步源码到官方 CLI 项目结构 cli-debug/
+bilimusic-plugin dev ./cli-debug --device --usb ios
+```
+
+设备端：设置 → 应用更新 → 连点「当前版本」7 次 → 设置 → 插件设置 → 开发 → 开启「电脑调试」，粘贴终端显示的 `usb:` 配对码；只用已导入插件排查时可改用 `bilimusic-plugin device pair --usb ios`。Windows 需安装 libimobiledevice（`idevice_id`、`iproxy` 在 PATH 中），iPhone 选择「信任此电脑」。连上后用 `bilimusic-plugin device logs --follow` 查看日志与 `console.info` 输出。
 
 ## 投稿
 
